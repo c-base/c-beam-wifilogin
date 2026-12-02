@@ -137,9 +137,14 @@ def main():
     jsonrpclib.config.version = 1.0
     cbeam = jsonrpclib.Server(CONFIG['CBEAM_URL'])
 
-    with open(RADIUS_PIPE, 'r') as pipe:
-        while True:
-            handle_line(cbeam, pipe.readline())
+    while True:
+        # open() blockiert, bis rsyslog die Pipe zum Schreiben oeffnet.
+        # Schliesst rsyslog sie (z.B. beim Reload), liefert readline() ''
+        # und die Pipe wird neu geoeffnet, statt in einer Schleife zu drehen.
+        with open(RADIUS_PIPE, 'r') as pipe:
+            for line in iter(pipe.readline, ''):
+                handle_line(cbeam, line)
+        LOG.info("radius pipe was closed by the writer, reopening")
 
 
 if __name__ == '__main__':
