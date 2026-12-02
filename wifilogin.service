@@ -6,6 +6,7 @@ After=freeradius.service
 Type=simple
 ExecStart=/usr/local/bin/wifi_login.py
 WorkingDirectory=/tmp
+EnvironmentFile=/etc/wifilogin.env
 Restart=always
 RestartSec=5
 

@@ -16,6 +16,9 @@ read from a `.env` file next to wifi_login.py, or from the file named in
 `$WIFI_LOGIN_ENV`. Variables set in the environment win over the file.
 See `.env.example` for the settings.
 
+The systemd unit loads the same settings from `/etc/wifilogin.env`, so no
+`.env` next to the script is needed there.
+
 ## How to install it
 freeradius server must use syslog interface to log.
 Change your radiusd.conf to following:
@@ -39,6 +42,8 @@ Change your radiusd.conf to following:
 
 + with systemd instead of supervisor
     cp wifilogin.service /etc/systemd/system/
+    cp .env.example /etc/wifilogin.env   # then fill in your hosts
+    chmod og-rwx /etc/wifilogin.env
     systemctl daemon-reload
     systemctl enable --now wifilogin.service
 
