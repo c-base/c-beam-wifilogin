@@ -1,0 +1,13 @@
+[Unit]
+Description=Wifi Login
+After=freeradius.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/wifi_login.py
+WorkingDirectory=/tmp
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

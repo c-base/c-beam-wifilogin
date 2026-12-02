@@ -7,6 +7,7 @@ Contains:
     wifi_login.py - pipe cat who logs you in
     wifi_login.rsyslog.conf - rsyslog config
     wifi_login.supervisord - supervisor config
+    wifilogin.service - systemd unit, alternative to supervisor
     .env.example - template for the settings
 
 ## Configuration
@@ -35,6 +36,11 @@ Change your radiusd.conf to following:
     cp wifi_login.supervisor.conf /etc/supervisor/conf.d/
     /etc/init.d/supervisor restart
     /etc/init.d/rsyslog reload
+
++ with systemd instead of supervisor
+    cp wifilogin.service /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now wifilogin.service
 
 ## ToDo
   * use a ldap field for opt-in
