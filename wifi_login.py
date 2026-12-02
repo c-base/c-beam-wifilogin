@@ -81,7 +81,11 @@ def get_ldap_attr(ldapfilter, attr):
     entries = connection.search_s(
         CONFIG['LDAP_BASEDN'], ldap.SCOPE_SUBTREE, ldapfilter, [attr])
     if len(entries) == 1 and len(entries[0][1]) == 1:
-        return entries[0][1][attr][0]
+        value = entries[0][1][attr][0]
+        # python-ldap liefert unter Python 3 Bytes
+        if isinstance(value, bytes):
+            value = value.decode('utf-8')
+        return value
     return None
 
 
