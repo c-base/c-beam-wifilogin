@@ -1,93 +1,146 @@
 #!/usr/bin/env python
-import jsonrpclib
-import re
-import ldap
+"""Meldet erfolgreiche WLAN-Logins aus dem FreeRADIUS-Log an c-beam.
+
+Liest die Logzeilen aus einer Named Pipe, die rsyslog befuellt, und ruft fuer
+jeden Benutzer, der das per LDAP-Attribut wuenscht, wifi_login auf c-beam auf.
+
+LDAP-Server und c-beam-URL kommen aus der .env neben dem Script (anderer Pfad
+ueber WIFI_LOGIN_ENV) oder aus der Umgebung, siehe .env.example.
+"""
 import logging
+import os
+import re
+import sys
+
+import jsonrpclib
+import ldap
 
 LOG = logging.getLogger('wifi_login')
 
-def setup_logging(debug = False):
-    level = logging.INFO
-    if debug:
-        level = logging.DEBUG
+RADIUS_PIPE = '/var/run/rsyslog-freeradius.pipe'
 
-    logger = logging.getLogger('wifi_login')
-    logger.setLevel(level)
-    ch = logging.StreamHandler()
-    ch.setLevel(level)
+ENV_FILE = os.environ.get('WIFI_LOGIN_ENV') or os.path.join(
+    os.path.dirname(os.path.realpath(__file__)), '.env')
+SETTINGS = ('LDAP_URI', 'LDAP_BASEDN', 'CBEAM_URL')
+CONFIG = {}
 
-    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-    ch.setFormatter(formatter)
+LDAP_NAME_ATTR = 'uid'
+LDAP_WLAN_ATTR = 'wlanPresence'
 
-    logger.addHandler(ch)
+# Benutzer, die unabhaengig vom LDAP-Attribut immer angemeldet werden
+MANUAL_USERS = ()
 
-class Config:
-    basedn = 'ou=crew,dc=c-base,dc=org'
-    uri = 'ldap://<LDAPLOGIN>'
-    numberAttr = 'uidNumber'
-    nameAttr = 'uid'
-    wlanAttr = 'wlanPresence'
+# Benutzername in den eckigen Klammern nach "Login OK", MAC
+# (Calling-Station-Id) hinter "cli"; fehlt sie, bleibt mac None. Beispiel:
+# 'Sun Aug 12 04:27:51 2012 : Auth: Login OK: [lynxis] (from client intern port 0 cli 00-22-5F-DD-22-11)'
+LOGIN_REGEX = re.compile(
+    r'.*Login OK: \[(?P<username>[^\]]*)'
+    r'(?:.*\bcli (?P<mac>[0-9A-Fa-f:.-]+))?')
 
-def openConnection():
-    cfg = Config()
-    return ldap.initialize(cfg.uri)
 
-def getLdapArgForFilter(ldapfilter, searchAttr):
-    cfg = Config
-    connection = openConnection()
-    searchingAttr = list([searchAttr])
-    entry = connection.search_s( cfg.basedn, ldap.SCOPE_SUBTREE, ldapfilter, searchingAttr)
-    if len(entry) == 1:
-        if len(entry[0][1]) == 1:
-            return entry[0][1][searchAttr][0]
+def setup_logging(debug=False):
+    level = logging.DEBUG if debug else logging.INFO
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter(
+        '%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+    LOG.setLevel(level)
+    LOG.addHandler(handler)
+
+
+def read_env_file(path):
+    """Liest KEY=VALUE-Zeilen, Leerzeilen und #-Kommentare werden ignoriert."""
+    values = {}
+    if not os.path.exists(path):
+        return values
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            values[key.strip()] = value.strip().strip('\'"')
+    return values
+
+
+def load_config():
+    """Fuellt CONFIG aus der .env, Variablen der Umgebung haben Vorrang."""
+    values = read_env_file(ENV_FILE)
+    for key in SETTINGS:
+        if key in os.environ:
+            values[key] = os.environ[key]
+    missing = [key for key in SETTINGS if not values.get(key)]
+    if missing:
+        sys.exit("missing settings: %s (set them in %s or in the environment)"
+                 % (', '.join(missing), ENV_FILE))
+    CONFIG.update((key, values[key]) for key in SETTINGS)
+
+
+def get_ldap_attr(ldapfilter, attr):
+    """Liefert den Wert von attr, wenn der Filter genau einen Eintrag trifft."""
+    connection = ldap.initialize(CONFIG['LDAP_URI'])
+    entries = connection.search_s(
+        CONFIG['LDAP_BASEDN'], ldap.SCOPE_SUBTREE, ldapfilter, [attr])
+    if len(entries) == 1 and len(entries[0][1]) == 1:
+        return entries[0][1][attr][0]
     return None
 
 
-def getUserWantsWlanPresence(userName):
-    cfg = Config
-    ldapfilter = "(%s=%s)" % (cfg.nameAttr, userName)
-    wantWlanPresence = getLdapArgForFilter(ldapfilter, cfg.wlanAttr)
-    if wantWlanPresence == 'TRUE':
-        return True
+def user_wants_wlan_presence(user):
+    ldapfilter = "(%s=%s)" % (LDAP_NAME_ATTR, user)
+    value = get_ldap_attr(ldapfilter, LDAP_WLAN_ATTR)
+    LOG.debug("%s of %s is %s", LDAP_WLAN_ATTR, user, value)
+    return value == 'TRUE'
+
+
+def normalize_mac(mac):
+    """00-22-5F-DD-22-11, 0022.5fdd.2211, 00225fdd2211 -> 00:22:5f:dd:22:11"""
+    digits = re.sub('[^0-9a-f]', '', mac.lower())
+    if len(digits) != 12:
+        return mac
+    return ':'.join(digits[i:i+2] for i in range(0, 12, 2))
+
+
+def handle_line(cbeam, line):
+    match = LOGIN_REGEX.match(line)
+    if not match:
+        return
+
+    LOG.info("Tick found a radius line with user info")
+    user = match.group('username').lower()
+    mac = match.group('mac')
+    if mac:
+        login_args = (user, normalize_mac(mac))
     else:
-        return False
+        LOG.warning("no mac found in radius line for user %s", user)
+        login_args = (user,)
+
+    if user in MANUAL_USERS:
+        LOG.debug("user %s is in manual list", user)
+    elif user_wants_wlan_presence(user):
+        LOG.debug("user %s over ldap", user)
+    else:
+        return
+
+    try:
+        LOG.info(cbeam.wifi_login(*login_args))
+    except Exception as e:
+        LOG.error("exception caught: %r", e)
+
+
+def main():
+    setup_logging()
+    load_config()
+
+    if not os.path.exists(RADIUS_PIPE):
+        os.mkfifo(RADIUS_PIPE)
+
+    jsonrpclib.config.version = 1.0
+    cbeam = jsonrpclib.Server(CONFIG['CBEAM_URL'])
+
+    with open(RADIUS_PIPE, 'r') as pipe:
+        while True:
+            handle_line(cbeam, pipe.readline())
+
 
 if __name__ == '__main__':
-    jsonrpclib.config.version = 1.0
-    cbeam = jsonrpclib.Server('http://10.0.1.27:4254/rpc/')
-
-    # set to true to get debug infos including user sensitive data!
-    setup_logging(False)
-
-    userwantsme = []
-    # example for a manual list without ldap
-    #userwantsme.append('lynxis')
-    #cbeam.login('lynxis')
-
-    f = open('/var/run/rsyslog-freeradius.pipe', 'r')
-    # alles zwischen den eckigen klammern nach Login OK
-    # z.B. 
-    # 'Sun Aug 12 04:27:51 2012 : Auth: Login OK: [lynxis] (from client intern port 0 cli 00-22-5F-DD-22-11)'
-    regex = re.compile('(.*Login OK: \[)(?P<username>[^\]]*)(.*)')
-
-    LOG.info("Starting wifi login")
-
-    while True:
-        line = f.readline()
-        match = regex.match(line)
-        if (match):
-            LOG.info("Tick found a radius line with user info")
-            user = (match.groupdict()['username']).lower()
-            LOG.debug("checking for user %s\n" % user)
-            if user in userwantsme:
-                LOG.debug("user %s is in manual list\n" % user)
-                try:
-                    cbeam.wifi_login(user)
-                except Exception as e:
-                    LOG.error("exception caught: %s" % repr(e))
-            elif getUserWantsWlanPresence(user):
-                LOG.debug("user %s over ldap\n" % user)
-                try:
-                    cbeam.wifi_login(user)
-                except Exception as e:
-                    LOG.error("exception caught: %s" % repr(e))
+    main()

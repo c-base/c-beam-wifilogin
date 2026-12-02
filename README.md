@@ -7,6 +7,13 @@ Contains:
     wifi_login.py - pipe cat who logs you in
     wifi_login.rsyslog.conf - rsyslog config
     wifi_login.supervisord - supervisor config
+    .env.example - template for the settings
+
+## Configuration
+The LDAP server and the c-beam RPC url are not part of the script. They are
+read from a `.env` file next to wifi_login.py, or from the file named in
+`$WIFI_LOGIN_ENV`. Variables set in the environment win over the file.
+See `.env.example` for the settings.
 
 ## How to install it
 freeradius server must use syslog interface to log.
@@ -22,6 +29,8 @@ Change your radiusd.conf to following:
     mkfifo /var/run/rsyslog-freeradius.pipe
     chmod og-rwx /var/run/rsyslog-freeradius.pipe
     cp wifi_login.py /usr/local/bin/
+    cp .env.example /usr/local/bin/.env   # then fill in your hosts
+    chmod og-rwx /usr/local/bin/.env
     cp wifi_login.rsyslog.conf /etc/rsyslog.d/
     cp wifi_login.supervisor.conf /etc/supervisor/conf.d/
     /etc/init.d/supervisor restart
