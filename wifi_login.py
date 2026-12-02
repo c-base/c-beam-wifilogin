@@ -14,6 +14,7 @@ import sys
 
 import jsonrpclib
 import ldap
+from ldap.filter import escape_filter_chars
 
 LOG = logging.getLogger('wifi_login')
 
@@ -90,7 +91,8 @@ def get_ldap_attr(ldapfilter, attr):
 
 
 def user_wants_wlan_presence(user):
-    ldapfilter = "(%s=%s)" % (LDAP_NAME_ATTR, user)
+    # der Name kommt ungeprueft aus dem Radius-Log, "*" waere sonst ein Wildcard
+    ldapfilter = "(%s=%s)" % (LDAP_NAME_ATTR, escape_filter_chars(user))
     value = get_ldap_attr(ldapfilter, LDAP_WLAN_ATTR)
     LOG.debug("%s of %s is %s", LDAP_WLAN_ATTR, user, value)
     return value == 'TRUE'
