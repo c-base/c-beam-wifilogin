@@ -20,6 +20,10 @@ The systemd unit loads the same settings from `/etc/wifilogin.env`, so no
 `.env` next to the script is needed there.
 
 ## How to install it
+Needs Python 3 with python-ldap and jsonrpclib (or jsonrpclib-pelix), on
+Debian/Ubuntu:
+    apt install python3-ldap python3-jsonrpclib-pelix
+
 freeradius server must use syslog interface to log.
 Change your radiusd.conf to following:
     log {

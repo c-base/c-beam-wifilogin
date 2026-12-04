@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 """Meldet erfolgreiche WLAN-Logins aus dem FreeRADIUS-Log an c-beam.
 
 Liest die Logzeilen aus einer Named Pipe, die rsyslog befuellt, und ruft fuer
@@ -140,8 +140,9 @@ def main():
     if not os.path.exists(RADIUS_PIPE):
         os.mkfifo(RADIUS_PIPE)
 
-    jsonrpclib.config.version = 1.0
-    cbeam = jsonrpclib.Server(CONFIG['CBEAM_URL'])
+    # c-beam spricht JSON-RPC 1.0. Die Version geht direkt an den Server,
+    # weil jsonrpclib-pelix ein gesetztes jsonrpclib.config.version ignoriert.
+    cbeam = jsonrpclib.Server(CONFIG['CBEAM_URL'], version=1.0)
 
     while True:
         # open() blockiert, bis rsyslog die Pipe zum Schreiben oeffnet.
